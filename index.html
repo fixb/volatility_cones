@@ -123,12 +123,14 @@ h1 em {
   background: var(--bg-elev);
   border: 1px dashed var(--border-light);
   border-radius: 4px;
-  padding: 36px 24px;
-  text-align: center;
+  padding: 10px 14px;
   cursor: pointer;
   transition: all 0.18s ease;
   position: relative;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .upload-zone:hover, .upload-zone.dragging {
@@ -144,25 +146,53 @@ h1 em {
   pointer-events: none;
 }
 
+.upload-btn {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: var(--accent);
+  color: #1a1208;
+  border: none;
+  padding: 7px 14px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  transition: background 0.15s;
+  pointer-events: none;
+}
+
+.upload-zone:hover .upload-btn { background: #e0b658; }
+
 .upload-icon {
   font-family: 'Fraunces', serif;
-  font-size: 32px;
-  color: var(--accent);
-  margin-bottom: 8px;
-  display: block;
+  font-size: 14px;
   font-style: italic;
+  line-height: 1;
 }
 
 .upload-text {
-  font-size: 13px;
-  color: var(--text);
-  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .upload-hint {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-faint);
   letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .upload-hint { display: none; }
 }
 
 #fileInput { display: none; }
@@ -505,9 +535,9 @@ tbody tr.current-row td:first-child {
 
   <!-- UPLOAD ZONE -->
   <label for="fileInput" class="upload-zone" id="uploadZone">
-    <span class="upload-icon">↑</span>
-    <div class="upload-text">Glissez un fichier <strong>.xlsx</strong> ou <strong>.csv</strong> · ou cliquez pour parcourir</div>
-    <div class="upload-hint">Colonnes attendues : <code>Date</code>, <code>PX_LAST</code> (auto-détectées si nommées différemment)</div>
+    <span class="upload-btn"><span class="upload-icon">↑</span> Charger un fichier</span>
+    <div class="upload-text" id="uploadText">Glissez un <strong>.xlsx</strong> ou <strong>.csv</strong> ici, ou cliquez sur le bouton</div>
+    <div class="upload-hint">Colonnes : <code>Date</code>, <code>PX_LAST</code></div>
     <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
   </label>
 
@@ -646,6 +676,8 @@ function handleFile(file) {
       if (!json.length) throw new Error('Fichier vide.');
       state.rawData = json;
       state.columns = Object.keys(json[0]);
+      const txt = document.getElementById('uploadText');
+      if (txt) txt.innerHTML = `<strong style="color:var(--text)">${file.name}</strong> · ${json.length.toLocaleString('fr-FR')} lignes`;
       populateColumnSelectors();
       compute();
     } catch (err) {
