@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cône de Volatilité Réalisée</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@300;400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+<style>
+:root {
+  --bg: #0a0e14;
+  --bg-elev: #11161e;
+  --bg-card: #161c26;
+  --border: #232b39;
+  --border-light: #2e394c;
+  --text: #e6e8eb;
+  --text-dim: #8b95a5;
+  --text-faint: #5b6678;
+  --accent: #d4a548;
+  --accent-glow: rgba(212, 165, 72, 0.15);
+  --green: #6fb585;
+  --red: #d97757;
+  --p10: #4a6da8;
+  --p25: #6088c4;
+  --p50: #8aa9d8;
+  --p75: #b8c8e0;
+  --p90: #e0e6f0;
+  --current: #d4a548;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 100vh;
+  font-feature-settings: "tnum" 1, "ss01" 1;
+}
+
+body {
+  background:
+    radial-gradient(ellipse 800px 600px at 20% -10%, rgba(212, 165, 72, 0.04), transparent 60%),
+    radial-gradient(ellipse 600px 500px at 90% 110%, rgba(74, 109, 168, 0.05), transparent 60%),
+    var(--bg);
+}
+
+.container {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 32px 28px 60px;
+}
+
+/* HEADER */
+header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding-bottom: 20px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+h1 {
+  font-family: 'Fraunces', serif;
+  font-weight: 300;
+  font-size: 36px;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  font-variation-settings: "opsz" 144;
+}
+
+h1 em {
+  font-style: italic;
+  font-weight: 400;
+  color: var(--accent);
+}
+
+.meta {
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-dim);
+  letter-spacing: 0.05em;
+}
+
+.meta-row {
+  display: flex;
+  gap: 18px;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.meta-row span strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* UPLOAD */
+.upload-zone {
+  background: var(--bg-elev);
+  border: 1px dashed var(--border-light);
+  border-radius: 4px;
+  padding: 36px 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.upload-zone:hover, .upload-zone.dragging {
+  border-color: var(--accent);
+  background: var(--bg-card);
+}
+
+.upload-zone.dragging::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent-glow);
+  pointer-events: none;
+}
+
+.upload-icon {
+  font-family: 'Fraunces', serif;
+  font-size: 32px;
+  color: var(--accent);
+  margin-bottom: 8px;
+  display: block;
+  font-style: italic;
+}
+
+.upload-text {
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.upload-hint {
+  font-size: 11px;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+
+#fileInput { display: none; }
+
+/* CONTROLS */
+.controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 12px;
+  margin: 20px 0 0;
+  padding: 16px 18px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  align-items: end;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.control-group label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-weight: 500;
+}
+
+select, input[type="text"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  border-radius: 3px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+select:focus, input:focus { border-color: var(--accent); }
+select:disabled { opacity: 0.4; cursor: not-allowed; }
+
+button {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: var(--accent);
+  color: #1a1208;
+  border: none;
+  padding: 9px 18px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+button:hover:not(:disabled) {
+  background: #e0b658;
+  transform: translateY(-1px);
+}
+
+button:disabled {
+  background: var(--border);
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border-light);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--bg-card);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* DASHBOARD */
+.dashboard {
+  display: none;
+  margin-top: 28px;
+  animation: fadeIn 0.4s ease;
+}
+
+.dashboard.active { display: block; }
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* SUMMARY STRIP */
+.summary {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-bottom: 24px;
+  overflow: hidden;
+}
+
+.metric {
+  background: var(--bg-elev);
+  padding: 18px 16px;
+  position: relative;
+}
+
+.metric-horizon {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: 8px;
+}
+
+.metric-value {
+  font-family: 'Fraunces', serif;
+  font-weight: 400;
+  font-size: 26px;
+  color: var(--accent);
+  font-variation-settings: "opsz" 144;
+  letter-spacing: -0.01em;
+}
+
+.metric-rank {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 0.03em;
+}
+
+.rank-bar {
+  flex: 1;
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+}
+
+.rank-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--p10), var(--accent));
+  transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rank-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text);
+  font-weight: 500;
+  min-width: 32px;
+  text-align: right;
+}
+
+/* MAIN GRID */
+.main-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 20px;
+}
+
+.panel {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.panel-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-title {
+  font-family: 'Fraunces', serif;
+  font-weight: 400;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  font-style: italic;
+}
+
+.panel-subtitle {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+
+.panel-body {
+  padding: 18px;
+}
+
+.chart-wrap {
+  position: relative;
+  height: 460px;
+}
+
+/* TABLE */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+thead th {
+  text-align: right;
+  padding: 8px 10px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+
+thead th:first-child { text-align: left; }
+
+tbody td {
+  padding: 9px 10px;
+  text-align: right;
+  border-bottom: 1px solid rgba(35, 43, 57, 0.5);
+  color: var(--text);
+}
+
+tbody td:first-child {
+  text-align: left;
+  color: var(--text-dim);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+tbody tr:last-child td { border-bottom: none; }
+
+tbody tr.current-row {
+  background: rgba(212, 165, 72, 0.06);
+}
+
+tbody tr.current-row td {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+tbody tr.current-row td:first-child {
+  color: var(--accent);
+}
+
+/* LEGEND */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+/* FOOTER ACTIONS */
+.actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.error {
+  margin-top: 14px;
+  padding: 12px 16px;
+  background: rgba(217, 119, 87, 0.08);
+  border: 1px solid rgba(217, 119, 87, 0.3);
+  border-radius: 3px;
+  color: var(--red);
+  font-size: 12px;
+  display: none;
+}
+
+.error.show { display: block; }
+
+/* SCROLLBAR */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border-light); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+
+@media (max-width: 980px) {
+  .main-grid { grid-template-columns: 1fr; }
+  .summary { grid-template-columns: repeat(2, 1fr); }
+  .controls { grid-template-columns: 1fr 1fr; }
+  h1 { font-size: 26px; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="brand">
+      <span class="eyebrow">Vol Lab · Realized Volatility</span>
+      <h1>Cône de <em>volatilité</em></h1>
+    </div>
+    <div class="meta">
+      <div>BG Convertible Bond Arbitrage</div>
+      <div class="meta-row">
+        <span>252 j/an</span>
+        <span><strong>Log returns</strong></span>
+        <span>Rolling std</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- UPLOAD ZONE -->
+  <label for="fileInput" class="upload-zone" id="uploadZone">
+    <span class="upload-icon">↑</span>
+    <div class="upload-text">Glissez un fichier <strong>.xlsx</strong> ou <strong>.csv</strong> · ou cliquez pour parcourir</div>
+    <div class="upload-hint">Colonnes attendues : <code>Date</code>, <code>PX_LAST</code> (auto-détectées si nommées différemment)</div>
+    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
+  </label>
+
+  <div class="error" id="errorBox"></div>
+
+  <!-- CONTROLS -->
+  <div class="controls" id="controls" style="display:none;">
+    <div class="control-group">
+      <label>Colonne date</label>
+      <select id="dateCol"></select>
+    </div>
+    <div class="control-group">
+      <label>Colonne prix</label>
+      <select id="priceCol"></select>
+    </div>
+    <div class="control-group">
+      <label>Fenêtres (jours)</label>
+      <input type="text" id="windows" value="10, 20, 60, 120, 250">
+    </div>
+    <button id="recompute">Recalculer</button>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div class="dashboard" id="dashboard">
+
+    <!-- SUMMARY STRIP -->
+    <div class="summary" id="summary"></div>
+
+    <!-- MAIN GRID -->
+    <div class="main-grid">
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Cône réalisé · percentiles vs vol courante</div>
+          <div class="panel-subtitle" id="rangeLabel">— → —</div>
+        </div>
+        <div class="panel-body">
+          <div class="chart-wrap">
+            <canvas id="coneChart"></canvas>
+          </div>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Tableau</div>
+          <div class="panel-subtitle">Vol annualisée</div>
+        </div>
+        <div class="panel-body" style="padding:0;">
+          <table id="coneTable"></table>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="actions">
+      <button class="secondary" id="exportBtn">Exporter XLSX</button>
+      <button class="secondary" id="exportPng">Exporter PNG du cône</button>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// STATE
+// ============================================================
+const state = {
+  rawData: null,        // array of objects
+  columns: [],
+  parsedData: null,     // { dates: [], prices: [] } sorted ascending
+  results: null,        // { windows, percentiles, cone, currentVols, ranks, distributions, rolling }
+  chart: null
+};
+
+const PERCENTILES = [10, 25, 50, 75, 90];
+const PCT_COLORS = {
+  10: getCSS('--p10'),
+  25: getCSS('--p25'),
+  50: getCSS('--p50'),
+  75: getCSS('--p75'),
+  90: getCSS('--p90')
+};
+
+function getCSS(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+// ============================================================
+// FILE LOADING
+// ============================================================
+const fileInput = document.getElementById('fileInput');
+const uploadZone = document.getElementById('uploadZone');
+const errorBox = document.getElementById('errorBox');
+
+['dragenter', 'dragover'].forEach(ev =>
+  uploadZone.addEventListener(ev, e => {
+    e.preventDefault(); e.stopPropagation();
+    uploadZone.classList.add('dragging');
+  })
+);
+['dragleave', 'drop'].forEach(ev =>
+  uploadZone.addEventListener(ev, e => {
+    e.preventDefault(); e.stopPropagation();
+    uploadZone.classList.remove('dragging');
+  })
+);
+
+uploadZone.addEventListener('drop', e => {
+  const file = e.dataTransfer.files[0];
+  if (file) handleFile(file);
+});
+
+fileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) handleFile(file);
+});
+
+function showError(msg) {
+  errorBox.textContent = '⚠ ' + msg;
+  errorBox.classList.add('show');
+}
+function clearError() { errorBox.classList.remove('show'); }
+
+function handleFile(file) {
+  clearError();
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(ws, { defval: null, raw: true });
+      if (!json.length) throw new Error('Fichier vide.');
+      state.rawData = json;
+      state.columns = Object.keys(json[0]);
+      populateColumnSelectors();
+      compute();
+    } catch (err) {
+      showError('Lecture impossible : ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function populateColumnSelectors() {
+  const dateSel = document.getElementById('dateCol');
+  const priceSel = document.getElementById('priceCol');
+  dateSel.innerHTML = '';
+  priceSel.innerHTML = '';
+
+  state.columns.forEach(c => {
+    dateSel.add(new Option(c, c));
+    priceSel.add(new Option(c, c));
+  });
+
+  // Auto-detect
+  const dateCandidates = ['Date', 'date', 'DATE', 'Dates'];
+  const priceCandidates = ['PX_LAST', 'Close', 'CLOSE', 'Last', 'Price', 'Prix', 'Cours'];
+  const detectedDate = state.columns.find(c => dateCandidates.includes(c)) || state.columns[0];
+  const detectedPrice = state.columns.find(c => priceCandidates.includes(c)) ||
+                        state.columns.find(c => c !== detectedDate && typeof state.rawData[0][c] === 'number') ||
+                        state.columns[1];
+  dateSel.value = detectedDate;
+  priceSel.value = detectedPrice;
+  document.getElementById('controls').style.display = 'grid';
+}
+
+document.getElementById('recompute').addEventListener('click', compute);
+
+// ============================================================
+// COMPUTATION
+// ============================================================
+function compute() {
+  clearError();
+  try {
+    const dateCol = document.getElementById('dateCol').value;
+    const priceCol = document.getElementById('priceCol').value;
+    const windowsRaw = document.getElementById('windows').value;
+    const windowsRequested = windowsRaw.split(/[,;\s]+/).map(s => parseInt(s.trim(), 10)).filter(n => n > 1);
+    if (!windowsRequested.length) throw new Error('Aucune fenêtre valide.');
+
+    // Parse
+    const rows = state.rawData.map(r => {
+      const d = r[dateCol];
+      const p = r[priceCol];
+      let date;
+      if (d instanceof Date) date = d;
+      else if (typeof d === 'number') date = new Date(Math.round((d - 25569) * 86400 * 1000)); // Excel serial
+      else date = new Date(d);
+      return { date, price: parseFloat(p) };
+    }).filter(r => !isNaN(r.price) && r.date && !isNaN(r.date.getTime()));
+
+    if (rows.length < 12) {
+      throw new Error(`Série trop courte (${rows.length} observations valides).`);
+    }
+
+    // Sort ascending, dedupe identical dates
+    rows.sort((a, b) => a.date - b.date);
+    const dedup = [rows[0]];
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].date.getTime() !== rows[i-1].date.getTime()) dedup.push(rows[i]);
+    }
+    const prices = dedup.map(r => r.price);
+    const dates = dedup.map(r => r.date);
+
+    // Auto-filter windows: need at least w+10 prices to have ≥10 valid rolling obs
+    // (10 obs is the minimum for P10/P90 to be even computable as endpoints)
+    const MIN_OBS = 10;
+    const windows = windowsRequested.filter(w => prices.length >= w + MIN_OBS);
+    const dropped = windowsRequested.filter(w => !windows.includes(w));
+    if (!windows.length) {
+      throw new Error(`Série trop courte (${prices.length} obs) pour les fenêtres demandées. Réduisez la liste de fenêtres.`);
+    }
+
+    // Log returns
+    const logRet = [NaN];
+    for (let i = 1; i < prices.length; i++) {
+      logRet.push(Math.log(prices[i] / prices[i - 1]));
+    }
+
+    // Rolling vols & distributions
+    const distributions = {};
+    const rolling = {};
+    for (const w of windows) {
+      const rv = [];
+      for (let i = 0; i < logRet.length; i++) {
+        if (i < w) { rv.push(NaN); continue; }
+        // rolling std on the last w returns (sample std, ddof=1 like pandas default)
+        const slice = logRet.slice(i - w + 1, i + 1);
+        rv.push(stdDev(slice) * Math.sqrt(252));
+      }
+      rolling[w] = rv;
+      distributions[w] = rv.filter(v => !isNaN(v));
+    }
+
+    // Percentiles
+    const cone = {};
+    for (const p of PERCENTILES) {
+      cone[p] = windows.map(w => percentile(distributions[w], p));
+    }
+
+    // Current vols (last w returns)
+    const currentVols = {};
+    const ranks = {};
+    for (const w of windows) {
+      const lastW = logRet.slice(logRet.length - w);
+      const cv = stdDev(lastW) * Math.sqrt(252);
+      currentVols[w] = cv;
+      // empirical rank within distribution
+      const dist = distributions[w];
+      const below = dist.filter(v => v < cv).length;
+      ranks[w] = (below / dist.length) * 100;
+    }
+
+    state.parsedData = { dates, prices, logRet };
+    state.results = { windows, percentiles: PERCENTILES, cone, currentVols, ranks, distributions, rolling, dropped };
+
+    let rangeText = fmtDate(dates[0]) + '  →  ' + fmtDate(dates[dates.length - 1]) +
+      '  ·  n = ' + dates.length.toLocaleString('fr-FR');
+    if (dropped.length) {
+      rangeText += '  ·  ⚠ écartées : ' + dropped.map(w => w + 'j').join(', ');
+    }
+    document.getElementById('rangeLabel').textContent = rangeText;
+
+    renderDashboard();
+    document.getElementById('dashboard').classList.add('active');
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function stdDev(arr) {
+  const clean = arr.filter(v => !isNaN(v));
+  if (clean.length < 2) return NaN;
+  const mean = clean.reduce((a, b) => a + b, 0) / clean.length;
+  const variance = clean.reduce((s, v) => s + (v - mean) ** 2, 0) / (clean.length - 1);
+  return Math.sqrt(variance);
+}
+
+function percentile(arr, p) {
+  // Linear interpolation, like numpy default
+  const sorted = [...arr].sort((a, b) => a - b);
+  const idx = (p / 100) * (sorted.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+function fmtDate(d) {
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function fmtPct(v, dp = 1) {
+  return (v * 100).toFixed(dp) + '%';
+}
+
+// ============================================================
+// RENDERING
+// ============================================================
+function renderDashboard() {
+  renderSummary();
+  renderChart();
+  renderTable();
+  renderLegend();
+}
+
+function renderSummary() {
+  const { windows, currentVols, ranks, distributions } = state.results;
+  const el = document.getElementById('summary');
+  el.innerHTML = '';
+  // Adjust grid to actual window count
+  el.style.gridTemplateColumns = `repeat(${windows.length}, 1fr)`;
+  for (const w of windows) {
+    const v = currentVols[w];
+    const r = ranks[w];
+    const n = distributions[w].length;
+    const thin = n < 60;
+    const div = document.createElement('div');
+    div.className = 'metric';
+    div.innerHTML = `
+      <div class="metric-horizon">${w} jours · n=${n.toLocaleString('fr-FR')}${thin ? ' <span style="color:var(--red)">⚠</span>' : ''}</div>
+      <div class="metric-value">${fmtPct(v, 1)}</div>
+      <div class="metric-rank">
+        <span>rang</span>
+        <div class="rank-bar"><div class="rank-bar-fill" style="width: ${r.toFixed(1)}%"></div></div>
+        <span class="rank-pct">${r.toFixed(0)}%</span>
+      </div>
+    `;
+    el.appendChild(div);
+  }
+}
+
+function renderChart() {
+  const { windows, percentiles, cone, currentVols } = state.results;
+  const ctx = document.getElementById('coneChart').getContext('2d');
+  if (state.chart) state.chart.destroy();
+
+  const labels = windows.map(w => w + 'j');
+
+  // Build datasets: percentile lines + current vol
+  const datasets = percentiles.map(p => ({
+    label: 'P' + p,
+    data: cone[p].map(v => v * 100),
+    borderColor: PCT_COLORS[p],
+    backgroundColor: PCT_COLORS[p] + '22',
+    borderWidth: p === 50 ? 2 : 1.4,
+    borderDash: p === 50 ? [] : [],
+    pointRadius: 4,
+    pointHoverRadius: 6,
+    pointBackgroundColor: PCT_COLORS[p],
+    pointBorderColor: getCSS('--bg-elev'),
+    pointBorderWidth: 1,
+    tension: 0.18,
+    fill: false
+  }));
+
+  // Fill band P10–P90 (pretty)
+  datasets.unshift({
+    label: 'P10–P90',
+    data: cone[90].map(v => v * 100),
+    borderColor: 'transparent',
+    backgroundColor: 'rgba(74, 109, 168, 0.07)',
+    pointRadius: 0,
+    fill: '+4', // fill to dataset index +4 (P10)... but we'll handle via order
+    showLine: false
+  });
+  // Actually easier: use a transparent dataset pair with fill between - we'll just keep it simple
+
+  // Current vol overlay
+  datasets.push({
+    label: 'Vol actuelle',
+    data: windows.map(w => currentVols[w] * 100),
+    borderColor: getCSS('--accent'),
+    backgroundColor: getCSS('--accent'),
+    borderWidth: 2.5,
+    borderDash: [6, 4],
+    pointRadius: 6,
+    pointHoverRadius: 8,
+    pointStyle: 'rectRot',
+    pointBackgroundColor: getCSS('--accent'),
+    pointBorderColor: getCSS('--bg'),
+    pointBorderWidth: 1.5,
+    tension: 0,
+    fill: false
+  });
+
+  state.chart = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: getCSS('--bg-card'),
+          borderColor: getCSS('--border-light'),
+          borderWidth: 1,
+          titleColor: getCSS('--accent'),
+          bodyColor: getCSS('--text'),
+          titleFont: { family: 'JetBrains Mono', size: 11, weight: '500' },
+          bodyFont: { family: 'JetBrains Mono', size: 11 },
+          padding: 10,
+          callbacks: {
+            label: ctx => ` ${ctx.dataset.label.padEnd(14)}  ${ctx.parsed.y.toFixed(2)}%`
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(46, 57, 76, 0.4)', drawTicks: false },
+          ticks: { color: getCSS('--text-dim'), font: { family: 'JetBrains Mono', size: 11 } },
+          title: {
+            display: true,
+            text: 'HORIZON',
+            color: getCSS('--text-faint'),
+            font: { family: 'JetBrains Mono', size: 10, weight: '500' },
+            padding: { top: 10 }
+          }
+        },
+        y: {
+          grid: { color: 'rgba(46, 57, 76, 0.4)', drawTicks: false },
+          ticks: {
+            color: getCSS('--text-dim'),
+            font: { family: 'JetBrains Mono', size: 11 },
+            callback: v => v.toFixed(0) + '%'
+          },
+          title: {
+            display: true,
+            text: 'VOLATILITÉ ANNUALISÉE',
+            color: getCSS('--text-faint'),
+            font: { family: 'JetBrains Mono', size: 10, weight: '500' }
+          }
+        }
+      },
+      animation: { duration: 700, easing: 'easeOutCubic' }
+    },
+    plugins: [{
+      id: 'pointLabels',
+      afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        chart.data.datasets.forEach((ds, i) => {
+          if (ds.label === 'P10–P90' || ds.showLine === false) return;
+          const meta = chart.getDatasetMeta(i);
+          const isCurrent = ds.label === 'Vol actuelle';
+          ctx.save();
+          ctx.font = isCurrent
+            ? "600 10.5px 'JetBrains Mono'"
+            : "400 9.5px 'JetBrains Mono'";
+          ctx.fillStyle = isCurrent ? getCSS('--accent') : getCSS('--text-dim');
+          ctx.textAlign = 'left';
+          meta.data.forEach((pt, j) => {
+            const v = ds.data[j];
+            if (v == null) return;
+            const yOffset = isCurrent ? 14 : -8;
+            ctx.fillText(v.toFixed(1) + '%', pt.x + 7, pt.y + yOffset);
+          });
+          ctx.restore();
+        });
+      }
+    }]
+  });
+}
+
+function renderTable() {
+  const { windows, percentiles, cone, currentVols } = state.results;
+  const tbl = document.getElementById('coneTable');
+  let html = '<thead><tr><th>Horizon</th>';
+  for (const p of percentiles) html += `<th>P${p}</th>`;
+  html += '<th style="color:var(--accent)">Actuelle</th></tr></thead><tbody>';
+  windows.forEach((w, i) => {
+    html += `<tr><td>${w}j</td>`;
+    for (const p of percentiles) html += `<td>${fmtPct(cone[p][i], 1)}</td>`;
+    html += `<td style="color:var(--accent);font-weight:500">${fmtPct(currentVols[w], 1)}</td></tr>`;
+  });
+  html += '</tbody>';
+  tbl.innerHTML = html;
+}
+
+function renderLegend() {
+  const el = document.getElementById('legend');
+  el.innerHTML = '';
+  PERCENTILES.forEach(p => {
+    const item = document.createElement('div');
+    item.className = 'legend-item';
+    item.innerHTML = `<span class="legend-dot" style="background:${PCT_COLORS[p]}"></span>P${p}`;
+    el.appendChild(item);
+  });
+  const cur = document.createElement('div');
+  cur.className = 'legend-item';
+  cur.innerHTML = `<span class="legend-dot" style="background:${getCSS('--accent')}"></span>Vol actuelle`;
+  el.appendChild(cur);
+}
+
+// ============================================================
+// EXPORTS
+// ============================================================
+document.getElementById('exportBtn').addEventListener('click', () => {
+  if (!state.results) return;
+  const { windows, percentiles, cone, currentVols, distributions, rolling } = state.results;
+  const { dates } = state.parsedData;
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Cone
+  const coneRows = [['Horizon', ...percentiles.map(p => 'P' + p), 'Vol actuelle', 'Rang %']];
+  windows.forEach((w, i) => {
+    coneRows.push([
+      w + 'j',
+      ...percentiles.map(p => +(cone[p][i] * 100).toFixed(4)),
+      +(currentVols[w] * 100).toFixed(4),
+      +state.results.ranks[w].toFixed(2)
+    ]);
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(coneRows), 'Cone');
+
+  // Sheet 2: Rolling vols
+  const rollHeader = ['Date', ...windows.map(w => 'RV_' + w + 'j')];
+  const rollRows = [rollHeader];
+  for (let i = 0; i < dates.length; i++) {
+    const row = [dates[i]];
+    for (const w of windows) {
+      const v = rolling[w][i];
+      row.push(isNaN(v) ? null : +(v * 100).toFixed(4));
+    }
+    rollRows.push(row);
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rollRows), 'Rolling Vols');
+
+  // Sheet 3: Stats
+  const statRows = [['Horizon', 'count', 'mean', 'std', 'min', 'P25', 'P50', 'P75', 'max']];
+  windows.forEach(w => {
+    const d = distributions[w];
+    const sorted = [...d].sort((a, b) => a - b);
+    const mean = d.reduce((a, b) => a + b, 0) / d.length;
+    const std = stdDev(d);
+    statRows.push([
+      w + 'j',
+      d.length,
+      +(mean * 100).toFixed(4),
+      +(std * 100).toFixed(4),
+      +(sorted[0] * 100).toFixed(4),
+      +(percentile(d, 25) * 100).toFixed(4),
+      +(percentile(d, 50) * 100).toFixed(4),
+      +(percentile(d, 75) * 100).toFixed(4),
+      +(sorted[sorted.length - 1] * 100).toFixed(4)
+    ]);
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(statRows), 'Stats');
+
+  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
+  XLSX.writeFile(wb, `vol_cone_${ts}.xlsx`);
+});
+
+document.getElementById('exportPng').addEventListener('click', () => {
+  if (!state.chart) return;
+  const link = document.createElement('a');
+  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
+  link.download = `vol_cone_${ts}.png`;
+  // Composite with bg
+  const canvas = state.chart.canvas;
+  const out = document.createElement('canvas');
+  out.width = canvas.width; out.height = canvas.height;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = getCSS('--bg-elev');
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(canvas, 0, 0);
+  link.href = out.toDataURL('image/png');
+  link.click();
+});
+</script>
+</body>
+</html>
