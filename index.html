@@ -980,6 +980,31 @@ function worstDrawdowns(k = 5) {
   return episodes.sort((a, b) => a.depth - b.depth).slice(0, k);
 }
 
+// Worst N-day spot windows paired with the concurrent realized-vol move over the
+// SAME window: volStart = RV of the prior N days, volEnd = RV during the down window.
+function spotVolConcurrency(N, k = 5) {
+  const { dates, prices } = state.parsedData;
+  const rv = state.results.rolling[N];
+  const rows = [];
+  for (let i = N; i < prices.length; i++) {
+    const vs = rv[i - N], ve = rv[i];
+    rows.push({
+      idx: i, start: dates[i - N], end: dates[i],
+      spot: prices[i] / prices[i - N] - 1,
+      volStart: vs, volEnd: ve,
+      volDelta: (isNaN(vs) || isNaN(ve)) ? NaN : ve - vs
+    });
+  }
+  rows.sort((a, b) => a.spot - b.spot); // worst spot decline first
+  const minGap = Math.min(20, Math.max(3, Math.round(N / 4)));
+  const chosen = [];
+  for (const r of rows) {
+    if (chosen.length >= k) break;
+    if (chosen.every(c => Math.abs(c.idx - r.idx) >= minGap)) chosen.push(r);
+  }
+  return chosen;
+}
+
 function renderDrops() {
   const { windows } = state.results;
   const mode = document.getElementById('dropsMode').value;
@@ -1370,6 +1395,16 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     'Fenêtre', w + 'j', i + 1, r.start, r.end, +(r.ret * 100).toFixed(2), ''
   ])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dropRows), 'Worst Drops');
+
+  // Sheet 6: Spot vs Vol — same-window spot decline paired with concurrent RV move
+  const svRows = [['Fenêtre', 'Rang', 'Début', 'Fin', 'Spot %', 'Vol début %', 'Vol fin %', 'Vol Δ pts']];
+  windows.forEach(w => spotVolConcurrency(w, 5).forEach((r, i) => svRows.push([
+    w + 'j', i + 1, r.start, r.end, +(r.spot * 100).toFixed(2),
+    isNaN(r.volStart) ? null : +(r.volStart * 100).toFixed(2),
+    isNaN(r.volEnd) ? null : +(r.volEnd * 100).toFixed(2),
+    isNaN(r.volDelta) ? null : +(r.volDelta * 100).toFixed(2)
+  ])));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(svRows), 'Spot vs Vol');
 
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
   XLSX.writeFile(wb, `vol_cone_${ts}.xlsx`);
