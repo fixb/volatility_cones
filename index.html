@@ -649,6 +649,24 @@ tbody tr.current-row td:first-child {
       </div>
     </div>
 
+    <!-- WORST UNDERLYING DECLINES -->
+    <div class="panel" id="dropsPanel" style="margin-top:20px;">
+      <div class="panel-header">
+        <div class="panel-title">Pires baisses du sous-jacent</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <select id="dropsMode" style="padding:5px 9px;font-size:11px;">
+            <option value="day">Séances · jour/jour</option>
+            <option value="dd">Drawdowns · pic→creux</option>
+            <option value="win">Fenêtre N jours</option>
+          </select>
+          <select id="dropsWindow" style="padding:5px 9px;font-size:11px;display:none;"></select>
+        </div>
+      </div>
+      <div class="panel-body" style="padding:0;">
+        <table id="dropsTable"></table>
+      </div>
+    </div>
+
     <div class="actions">
       <button class="secondary" id="exportBtn">Exporter XLSX</button>
       <button class="secondary" id="exportPng">Exporter PNG du cône</button>
@@ -904,6 +922,105 @@ function renderDashboard() {
   renderTable();
   renderLegend();
   renderMoves();
+  renderDrops();
+}
+
+// ============================================================
+// WORST UNDERLYING DECLINES (price-based)
+// ============================================================
+document.getElementById('dropsMode').addEventListener('change', renderDrops);
+document.getElementById('dropsWindow').addEventListener('change', renderDrops);
+
+// Worst single-day simple returns
+function worstDays(k = 5) {
+  const { dates, prices } = state.parsedData;
+  const rows = [];
+  for (let i = 1; i < prices.length; i++) {
+    rows.push({ date: dates[i], ret: prices[i] / prices[i - 1] - 1, price: prices[i] });
+  }
+  return rows.sort((a, b) => a.ret - b.ret).slice(0, k);
+}
+
+// Worst rolling N-day cumulative declines, deduped by min spacing (trading days)
+function worstWindows(N, k = 5) {
+  const { dates, prices } = state.parsedData;
+  const rows = [];
+  for (let i = N; i < prices.length; i++) {
+    rows.push({ idx: i, start: dates[i - N], end: dates[i], ret: prices[i] / prices[i - N] - 1 });
+  }
+  rows.sort((a, b) => a.ret - b.ret);
+  const minGap = Math.min(20, Math.max(3, Math.round(N / 4)));
+  const chosen = [];
+  for (const r of rows) {
+    if (chosen.length >= k) break;
+    if (chosen.every(c => Math.abs(c.idx - r.idx) >= minGap)) chosen.push(r);
+  }
+  return chosen;
+}
+
+// Peak-to-trough drawdown episodes (a run below a running high, until a new high)
+function worstDrawdowns(k = 5) {
+  const { dates, prices } = state.parsedData;
+  const episodes = [];
+  const makeEp = (pi, ti, recovered) => ({
+    peakDate: dates[pi], troughDate: dates[ti],
+    depth: prices[ti] / prices[pi] - 1, durTd: ti - pi, recovered
+  });
+  let peak = prices[0], peakIdx = 0, troughIdx = 0, inDD = false;
+  for (let i = 1; i < prices.length; i++) {
+    if (prices[i] >= peak) {
+      if (inDD) { episodes.push(makeEp(peakIdx, troughIdx, true)); inDD = false; }
+      peak = prices[i]; peakIdx = i;
+    } else {
+      if (!inDD) { inDD = true; troughIdx = i; }
+      else if (prices[i] < prices[troughIdx]) troughIdx = i;
+    }
+  }
+  if (inDD) episodes.push(makeEp(peakIdx, troughIdx, false)); // still under water at series end
+  return episodes.sort((a, b) => a.depth - b.depth).slice(0, k);
+}
+
+function renderDrops() {
+  const { windows } = state.results;
+  const mode = document.getElementById('dropsMode').value;
+  const winSel = document.getElementById('dropsWindow');
+
+  const prev = winSel.value;
+  winSel.innerHTML = '';
+  windows.forEach(w => winSel.add(new Option(w + 'j', w)));
+  winSel.value = windows.map(String).includes(prev) ? prev : String(windows[0]);
+  winSel.style.display = mode === 'win' ? '' : 'none';
+
+  const red = 'color:var(--red);font-weight:500';
+  const L = ' style="text-align:left"';
+  let html;
+
+  if (mode === 'day') {
+    const rows = worstDays(5);
+    html = `<thead><tr><th>Date</th><th>Baisse</th><th>Prix</th></tr></thead><tbody>`
+      + rows.map(r => `<tr><td>${fmtDate(r.date)}</td>`
+        + `<td style="${red}">${fmtPct(r.ret, 1)}</td>`
+        + `<td>${r.price.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}</td></tr>`).join('')
+      + `</tbody>`;
+  } else if (mode === 'dd') {
+    const rows = worstDrawdowns(5);
+    html = `<thead><tr><th>Pic</th><th${L}>Creux</th><th>Ampleur</th><th>Durée</th><th>Récup.</th></tr></thead><tbody>`
+      + rows.map(r => `<tr><td>${fmtDate(r.peakDate)}</td>`
+        + `<td${L}>${fmtDate(r.troughDate)}</td>`
+        + `<td style="${red}">${fmtPct(r.depth, 1)}</td>`
+        + `<td>${r.durTd} j</td>`
+        + `<td>${r.recovered ? 'oui' : '— en cours'}</td></tr>`).join('')
+      + `</tbody>`;
+  } else {
+    const N = parseInt(winSel.value, 10);
+    const rows = worstWindows(N, 5);
+    html = `<thead><tr><th>Début</th><th${L}>Fin</th><th>Baisse ${N}j</th></tr></thead><tbody>`
+      + rows.map(r => `<tr><td>${fmtDate(r.start)}</td>`
+        + `<td${L}>${fmtDate(r.end)}</td>`
+        + `<td style="${red}">${fmtPct(r.ret, 1)}</td></tr>`).join('')
+      + `</tbody>`;
+  }
+  document.getElementById('dropsTable').innerHTML = html;
 }
 
 // ============================================================
@@ -1239,6 +1356,20 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     ]));
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(moveRows), 'Top Moves');
+
+  // Sheet 5: Worst underlying declines (sessions, drawdowns, N-day windows)
+  const dropRows = [['Catégorie', 'Fenêtre', 'Rang', 'Début', 'Fin', 'Baisse %', 'Détail']];
+  worstDays(5).forEach((r, i) => dropRows.push([
+    'Séance', '—', i + 1, r.date, null, +(r.ret * 100).toFixed(2), 'px ' + (+r.price.toFixed(2))
+  ]));
+  worstDrawdowns(5).forEach((r, i) => dropRows.push([
+    'Drawdown', '—', i + 1, r.peakDate, r.troughDate, +(r.depth * 100).toFixed(2),
+    r.durTd + 'j · ' + (r.recovered ? 'récupéré' : 'en cours')
+  ]));
+  windows.forEach(w => worstWindows(w, 5).forEach((r, i) => dropRows.push([
+    'Fenêtre', w + 'j', i + 1, r.start, r.end, +(r.ret * 100).toFixed(2), ''
+  ])));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dropRows), 'Worst Drops');
 
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
   XLSX.writeFile(wb, `vol_cone_${ts}.xlsx`);
