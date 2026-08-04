@@ -455,6 +455,38 @@ tbody tr.current-row td:first-child {
   color: var(--accent);
 }
 
+/* MOVES */
+.moves-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--border);
+}
+
+.moves-col {
+  background: var(--bg-elev);
+}
+
+.moves-col-title {
+  padding: 11px 16px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+
+.moves-col-title.up { color: var(--green); }
+.moves-col-title.down { color: var(--red); }
+
+.moves-col table { font-size: 11.5px; }
+.moves-col thead th { padding: 8px 16px; }
+.moves-col tbody td { padding: 9px 16px; }
+
+@media (max-width: 720px) {
+  .moves-grid { grid-template-columns: 1fr; }
+}
+
 /* LEGEND */
 .legend {
   display: flex;
@@ -592,6 +624,29 @@ tbody tr.current-row td:first-child {
         </div>
       </div>
 
+    </div>
+
+    <!-- BIGGEST VOL MOVES -->
+    <div class="panel" id="movesPanel" style="margin-top:20px;">
+      <div class="panel-header">
+        <div class="panel-title">Plus gros mouvements de vol</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="panel-subtitle">Δ jour/jour · fenêtre</span>
+          <select id="movesWindow" style="padding:5px 9px;font-size:11px;"></select>
+        </div>
+      </div>
+      <div class="panel-body" style="padding:0;">
+        <div class="moves-grid">
+          <div class="moves-col">
+            <div class="moves-col-title up">▲ Plus fortes hausses · gain de pts de vol</div>
+            <table id="movesUpTable"></table>
+          </div>
+          <div class="moves-col">
+            <div class="moves-col-title down">▼ Plus fortes baisses · perte de pts de vol</div>
+            <table id="movesDownTable"></table>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="actions">
@@ -848,6 +903,81 @@ function renderDashboard() {
   renderChart();
   renderTable();
   renderLegend();
+  renderMoves();
+}
+
+// ============================================================
+// BIGGEST VOL MOVES (day-over-day Δ of rolling realized vol)
+// ============================================================
+document.getElementById('movesWindow').addEventListener('change', renderMoves);
+
+// Day-over-day change in annualized realized vol (in vol points), per date
+function computeMoveSeries(w) {
+  const { rolling } = state.results;
+  const { dates } = state.parsedData;
+  const rv = rolling[w];
+  const moves = [];
+  for (let i = 1; i < rv.length; i++) {
+    if (isNaN(rv[i]) || isNaN(rv[i - 1])) continue;
+    moves.push({ idx: i, date: dates[i], delta: rv[i] - rv[i - 1], level: rv[i] });
+  }
+  return moves;
+}
+
+// Greedy top-k in one direction, enforcing a minimum spacing (in trading days)
+// so a single shock rippling over consecutive days isn't listed 2–3 times.
+function topDistinct(moves, direction, k, minGap) {
+  const sorted = [...moves].sort((a, b) =>
+    direction === 'up' ? b.delta - a.delta : a.delta - b.delta);
+  const chosen = [];
+  for (const m of sorted) {
+    if (chosen.length >= k) break;
+    if (chosen.every(c => Math.abs(c.idx - m.idx) >= minGap)) chosen.push(m);
+  }
+  return chosen;
+}
+
+function topMoves(w, k = 5) {
+  const moves = computeMoveSeries(w);
+  // Spacing scales with the window (longer windows smear a shock over more days),
+  // capped so we can still surface k distinct events on a short history.
+  const minGap = Math.min(20, Math.max(3, Math.round(w / 4)));
+  return {
+    up: topDistinct(moves, 'up', k, minGap),
+    down: topDistinct(moves, 'down', k, minGap),
+    minGap
+  };
+}
+
+function renderMoves() {
+  const { windows } = state.results;
+  const sel = document.getElementById('movesWindow');
+
+  // (Re)build the window selector, keeping the user's choice if still valid
+  const prev = sel.value;
+  sel.innerHTML = '';
+  windows.forEach(w => sel.add(new Option(w + 'j', w)));
+  sel.value = windows.map(String).includes(prev) ? prev : String(windows[0]);
+  const w = parseInt(sel.value, 10);
+
+  const { up, down } = topMoves(w, 5);
+  document.getElementById('movesUpTable').innerHTML = movesTableHtml(up, 'var(--green)');
+  document.getElementById('movesDownTable').innerHTML = movesTableHtml(down, 'var(--red)');
+}
+
+function movesTableHtml(rows, color) {
+  let html = '<thead><tr><th>Date</th><th>Δ pts</th><th>Vol</th></tr></thead><tbody>';
+  if (!rows.length) {
+    html += '<tr><td colspan="3" style="text-align:center;color:var(--text-faint)">—</td></tr>';
+  }
+  rows.forEach(r => {
+    const pts = (r.delta >= 0 ? '+' : '') + (r.delta * 100).toFixed(2);
+    html += `<tr><td>${fmtDate(r.date)}</td>`
+      + `<td style="color:${color};font-weight:500">${pts}</td>`
+      + `<td>${fmtPct(r.level, 1)}</td></tr>`;
+  });
+  html += '</tbody>';
+  return html;
 }
 
 function renderSummary() {
@@ -1094,6 +1224,21 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     ]);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(statRows), 'Stats');
+
+  // Sheet 4: Top vol moves (day-over-day Δ, deduped), all windows
+  const moveRows = [['Fenêtre', 'Direction', 'Rang', 'Date', 'Δ pts', 'Vol %']];
+  windows.forEach(w => {
+    const { up, down } = topMoves(w, 5);
+    up.forEach((m, i) => moveRows.push([
+      w + 'j', 'Hausse', i + 1, m.date,
+      +(m.delta * 100).toFixed(4), +(m.level * 100).toFixed(4)
+    ]));
+    down.forEach((m, i) => moveRows.push([
+      w + 'j', 'Baisse', i + 1, m.date,
+      +(m.delta * 100).toFixed(4), +(m.level * 100).toFixed(4)
+    ]));
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(moveRows), 'Top Moves');
 
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
   XLSX.writeFile(wb, `vol_cone_${ts}.xlsx`);
