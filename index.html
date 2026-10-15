@@ -195,7 +195,7 @@ h1 em {
   .upload-hint { display: none; }
 }
 
-#fileInput { display: none; }
+#fileInput, #benchFileInput { display: none; }
 
 /* CONTROLS */
 .controls {
@@ -667,6 +667,47 @@ tbody tr.current-row td:first-child {
       </div>
     </div>
 
+    <!-- BETA vs BENCHMARK -->
+    <div class="panel" id="betaPanel" style="margin-top:20px;">
+      <div class="panel-header">
+        <div class="panel-title">Beta vs benchmark</div>
+        <div class="panel-subtitle" id="betaSubtitle">Régression sur log-rendements</div>
+      </div>
+      <div class="panel-body">
+        <label for="benchFileInput" class="upload-zone" id="benchUploadZone">
+          <span class="upload-btn"><span class="upload-icon">↑</span> Charger le benchmark</span>
+          <div class="upload-text" id="benchUploadText">Glissez une 2ᵉ série (<strong>.xlsx</strong> / <strong>.csv</strong>) ici, ou cliquez</div>
+          <div class="upload-hint">Colonnes : <code>Date</code>, <code>PX_LAST</code></div>
+          <input type="file" id="benchFileInput" accept=".xlsx,.xls,.csv">
+        </label>
+
+        <div class="controls" id="benchControls" style="display:none;grid-template-columns:1fr 1fr 1fr 1fr auto;margin-top:14px;">
+          <div class="control-group">
+            <label>Colonne date</label>
+            <select id="benchDateCol"></select>
+          </div>
+          <div class="control-group">
+            <label>Colonne prix</label>
+            <select id="benchPriceCol"></select>
+          </div>
+          <div class="control-group">
+            <label>Méthode</label>
+            <select id="betaMethod">
+              <option value="ols">Linéaire · OLS</option>
+              <option value="ewma">Exponentielle · EWMA</option>
+            </select>
+          </div>
+          <div class="control-group" id="lambdaGroup" style="display:none;">
+            <label>Lambda λ</label>
+            <input type="text" id="betaLambda" value="0.94">
+          </div>
+          <button id="computeBeta">Calculer</button>
+        </div>
+
+        <div id="betaResults" style="margin-top:16px;"></div>
+      </div>
+    </div>
+
     <div class="actions">
       <button class="secondary" id="exportBtn">Exporter XLSX</button>
       <button class="secondary" id="exportPng">Exporter PNG du cône</button>
@@ -685,7 +726,9 @@ const state = {
   columns: [],
   parsedData: null,     // { dates: [], prices: [] } sorted ascending
   results: null,        // { windows, percentiles, cone, currentVols, ranks, distributions, rolling }
-  chart: null
+  chart: null,
+  benchmark: null,      // { rawData, columns, name }
+  beta: null            // { beta, alpha, alphaAnn, corr, r2, n, start, end, method, lambda }
 };
 
 const PERCENTILES = [10, 25, 50, 75, 90];
@@ -882,6 +925,7 @@ function compute() {
 
     renderDashboard();
     document.getElementById('dashboard').classList.add('active');
+    if (state.benchmark) computeBeta();  // keep beta in sync with the main series
   } catch (err) {
     showError(err.message);
   }
@@ -1312,6 +1356,226 @@ function renderLegend() {
 }
 
 // ============================================================
+// BETA vs BENCHMARK
+// ============================================================
+const benchFileInput = document.getElementById('benchFileInput');
+const benchUploadZone = document.getElementById('benchUploadZone');
+
+['dragenter', 'dragover'].forEach(ev =>
+  benchUploadZone.addEventListener(ev, e => {
+    e.preventDefault(); e.stopPropagation();
+    benchUploadZone.classList.add('dragging');
+  })
+);
+['dragleave', 'drop'].forEach(ev =>
+  benchUploadZone.addEventListener(ev, e => {
+    e.preventDefault(); e.stopPropagation();
+    benchUploadZone.classList.remove('dragging');
+  })
+);
+benchUploadZone.addEventListener('drop', e => {
+  const file = e.dataTransfer.files[0];
+  if (file) handleBenchFile(file);
+});
+benchFileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) handleBenchFile(file);
+});
+
+document.getElementById('betaMethod').addEventListener('change', e => {
+  document.getElementById('lambdaGroup').style.display =
+    e.target.value === 'ewma' ? 'flex' : 'none';
+  computeBeta();
+});
+document.getElementById('betaLambda').addEventListener('change', computeBeta);
+document.getElementById('computeBeta').addEventListener('click', computeBeta);
+
+function handleBenchFile(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(ws, { defval: null, raw: true });
+      if (!json.length) throw new Error('Fichier benchmark vide.');
+      state.benchmark = { rawData: json, columns: Object.keys(json[0]), name: file.name };
+      const txt = document.getElementById('benchUploadText');
+      if (txt) txt.innerHTML = `<strong style="color:var(--text)">${file.name}</strong> · ${json.length.toLocaleString('fr-FR')} lignes`;
+      populateBenchSelectors();
+      computeBeta();
+    } catch (err) {
+      renderBetaError('Lecture du benchmark impossible : ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function populateBenchSelectors() {
+  const dateSel = document.getElementById('benchDateCol');
+  const priceSel = document.getElementById('benchPriceCol');
+  dateSel.innerHTML = '';
+  priceSel.innerHTML = '';
+  state.benchmark.columns.forEach(c => {
+    dateSel.add(new Option(c, c));
+    priceSel.add(new Option(c, c));
+  });
+  const dateCandidates = ['Date', 'date', 'DATE', 'Dates'];
+  const priceCandidates = ['PX_LAST', 'Close', 'CLOSE', 'Last', 'Price', 'Prix', 'Cours'];
+  const cols = state.benchmark.columns;
+  const row0 = state.benchmark.rawData[0];
+  const detectedDate = cols.find(c => dateCandidates.includes(c)) || cols[0];
+  const detectedPrice = cols.find(c => priceCandidates.includes(c)) ||
+                        cols.find(c => c !== detectedDate && typeof row0[c] === 'number') ||
+                        cols[1];
+  dateSel.value = detectedDate;
+  priceSel.value = detectedPrice;
+  document.getElementById('benchControls').style.display = 'grid';
+}
+
+// Parse a raw sheet into a sorted, de-duplicated [{date, price}] series
+function parseSeries(rawData, dateCol, priceCol) {
+  const rows = rawData.map(r => {
+    const d = r[dateCol];
+    const p = r[priceCol];
+    let date;
+    if (d instanceof Date) date = d;
+    else if (typeof d === 'number') date = new Date(Math.round((d - 25569) * 86400 * 1000));
+    else date = new Date(d);
+    return { date, price: parseFloat(p) };
+  }).filter(r => !isNaN(r.price) && r.date && !isNaN(r.date.getTime()));
+  rows.sort((a, b) => a.date - b.date);
+  if (!rows.length) return [];
+  const dedup = [rows[0]];
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].date.getTime() !== rows[i - 1].date.getTime()) dedup.push(rows[i]);
+  }
+  return dedup;
+}
+
+// Align asset (main series) and benchmark on common dates, return paired log-returns
+function alignedReturns() {
+  const assetMap = new Map();
+  state.parsedData.dates.forEach((d, i) => assetMap.set(d.getTime(), state.parsedData.prices[i]));
+
+  const bDateCol = document.getElementById('benchDateCol').value;
+  const bPriceCol = document.getElementById('benchPriceCol').value;
+  const bench = parseSeries(state.benchmark.rawData, bDateCol, bPriceCol);
+
+  const common = bench.filter(r => assetMap.has(r.date.getTime()));
+  if (common.length < 12) {
+    throw new Error(`Recouvrement trop court (${common.length} dates communes). Vérifiez les colonnes date/prix.`);
+  }
+  const aRet = [], bRet = [], rdates = [];
+  for (let i = 1; i < common.length; i++) {
+    const t = common[i].date.getTime(), tPrev = common[i - 1].date.getTime();
+    const aP = assetMap.get(t), aPp = assetMap.get(tPrev);
+    const bP = common[i].price, bPp = common[i - 1].price;
+    aRet.push(Math.log(aP / aPp));
+    bRet.push(Math.log(bP / bPp));
+    rdates.push(common[i].date);
+  }
+  return { aRet, bRet, dates: rdates };
+}
+
+// Beta from paired returns. method 'ols' = equal weights, 'ewma' = exponential decay λ.
+function betaFromReturns(aRet, bRet, method, lambda) {
+  const n = aRet.length;
+  let w;
+  if (method === 'ewma') {
+    w = []; let s = 0;
+    for (let i = 0; i < n; i++) { const wi = Math.pow(lambda, n - 1 - i); w.push(wi); s += wi; }
+    w = w.map(x => x / s);                 // most recent obs gets the highest weight
+  } else {
+    w = new Array(n).fill(1 / n);
+  }
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += w[i] * aRet[i]; mb += w[i] * bRet[i]; }
+  let covab = 0, varb = 0, vara = 0;
+  for (let i = 0; i < n; i++) {
+    const da = aRet[i] - ma, db = bRet[i] - mb;
+    covab += w[i] * da * db;
+    varb  += w[i] * db * db;
+    vara  += w[i] * da * da;
+  }
+  const beta = covab / varb;
+  const alpha = ma - beta * mb;            // per-period intercept
+  const corr = covab / Math.sqrt(vara * varb);
+  return { beta, alpha, alphaAnn: alpha * 252, corr, r2: corr * corr, n };
+}
+
+function parseLambda() {
+  const v = parseFloat(document.getElementById('betaLambda').value.replace(',', '.'));
+  if (isNaN(v) || v <= 0 || v >= 1) return null;
+  return v;
+}
+
+function computeBeta() {
+  if (!state.benchmark) return;
+  if (!state.parsedData) { renderBetaError('Chargez d’abord la série principale.'); return; }
+  try {
+    const method = document.getElementById('betaMethod').value;
+    let lambda = null;
+    if (method === 'ewma') {
+      lambda = parseLambda();
+      if (lambda == null) throw new Error('λ doit être strictement entre 0 et 1 (ex. 0.94).');
+    }
+    const { aRet, bRet, dates } = alignedReturns();
+    const res = betaFromReturns(aRet, bRet, method, lambda);
+    res.method = method;
+    res.lambda = lambda;
+    res.start = dates[0];
+    res.end = dates[dates.length - 1];
+    state.beta = res;
+    renderBeta(res);
+  } catch (err) {
+    renderBetaError(err.message);
+  }
+}
+
+function halfLife(lambda) { return Math.log(0.5) / Math.log(lambda); }
+
+function renderBeta(res) {
+  const methodTxt = res.method === 'ewma'
+    ? `EWMA · λ=${res.lambda} · demi-vie ${halfLife(res.lambda).toFixed(1)}j`
+    : 'OLS · poids égaux';
+  const el = document.getElementById('betaResults');
+  el.innerHTML = `
+    <div class="summary" style="margin-bottom:0;">
+      <div class="metric">
+        <div class="metric-horizon">Beta</div>
+        <div class="metric-value">${res.beta.toFixed(3)}</div>
+      </div>
+      <div class="metric">
+        <div class="metric-horizon">Corrélation</div>
+        <div class="metric-value">${res.corr.toFixed(3)}</div>
+      </div>
+      <div class="metric">
+        <div class="metric-horizon">R²</div>
+        <div class="metric-value">${res.r2.toFixed(3)}</div>
+      </div>
+      <div class="metric">
+        <div class="metric-horizon">Alpha annualisé</div>
+        <div class="metric-value">${fmtPct(res.alphaAnn, 1)}</div>
+      </div>
+      <div class="metric">
+        <div class="metric-horizon">Obs. communes</div>
+        <div class="metric-value">${res.n.toLocaleString('fr-FR')}</div>
+      </div>
+    </div>
+    <div style="padding:12px 2px 0;font-size:11px;color:var(--text-dim);display:flex;flex-wrap:wrap;gap:16px;">
+      <span>Recouvrement&nbsp;<strong style="color:var(--text)">${fmtDate(res.start)} → ${fmtDate(res.end)}</strong></span>
+      <span>Méthode&nbsp;<strong style="color:var(--text)">${methodTxt}</strong></span>
+      <span>Benchmark&nbsp;<strong style="color:var(--text)">${state.benchmark.name}</strong></span>
+    </div>`;
+}
+
+function renderBetaError(msg) {
+  document.getElementById('betaResults').innerHTML =
+    `<div class="error show" style="margin-top:0;">⚠ ${msg}</div>`;
+}
+
+// ============================================================
 // EXPORTS
 // ============================================================
 document.getElementById('exportBtn').addEventListener('click', () => {
@@ -1405,6 +1669,46 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     isNaN(r.volDelta) ? null : +(r.volDelta * 100).toFixed(2)
   ])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(svRows), 'Spot vs Vol');
+
+  // Sheet 7: Beta vs benchmark — kept for the trading-form tool.
+  // Both methods are written so the form can pick OLS or EWMA.
+  if (state.benchmark && state.parsedData) {
+    try {
+      const method = document.getElementById('betaMethod').value;
+      const lambda = parseLambda() ?? 0.94;
+      const { aRet, bRet, dates } = alignedReturns();
+      const ols = betaFromReturns(aRet, bRet, 'ols', null);
+      const ewma = betaFromReturns(aRet, bRet, 'ewma', lambda);
+      const bPriceCol = document.getElementById('benchPriceCol').value;
+      const assetPriceCol = document.getElementById('priceCol').value;
+      const betaRows = [
+        ['Métrique', 'Valeur'],
+        ['Série', assetPriceCol],
+        ['Benchmark (fichier)', state.benchmark.name],
+        ['Benchmark (colonne)', bPriceCol],
+        ['Base de rendements', 'log-rendements'],
+        ['Obs. communes', aRet.length],
+        ['Début recouvrement', dates[0]],
+        ['Fin recouvrement', dates[dates.length - 1]],
+        ['Méthode sélectionnée', method === 'ewma' ? 'EWMA' : 'OLS'],
+        ['Lambda (λ)', lambda],
+        ['Demi-vie EWMA (j)', +halfLife(lambda).toFixed(2)],
+        [],
+        ['', 'OLS (linéaire)', 'EWMA (exponentielle)'],
+        ['Beta', +ols.beta.toFixed(4), +ewma.beta.toFixed(4)],
+        ['Alpha quotidien %', +(ols.alpha * 100).toFixed(4), +(ewma.alpha * 100).toFixed(4)],
+        ['Alpha annualisé %', +(ols.alphaAnn * 100).toFixed(4), +(ewma.alphaAnn * 100).toFixed(4)],
+        ['Corrélation', +ols.corr.toFixed(4), +ewma.corr.toFixed(4)],
+        ['R²', +ols.r2.toFixed(4), +ewma.r2.toFixed(4)],
+        [],
+        ['Beta retenu', +(method === 'ewma' ? ewma.beta : ols.beta).toFixed(4)]
+      ];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(betaRows), 'Beta');
+    } catch (err) {
+      XLSX.utils.book_append_sheet(wb,
+        XLSX.utils.aoa_to_sheet([['Beta indisponible'], [err.message]]), 'Beta');
+    }
+  }
 
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
   XLSX.writeFile(wb, `vol_cone_${ts}.xlsx`);
